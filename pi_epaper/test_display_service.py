@@ -252,7 +252,7 @@ class ProviderTests(unittest.TestCase):
         def fetch(url, params, headers):
             self.assertEqual(params["singleEvents"], "true")
             if "primary" in url:
-                return {"items": [{"summary": "Late", "location": "202 Example Ln, Sample City, ST 12345",
+                return {"items": [{"summary": "Late", "location": "456 Example Lane, Example City, NY 10001",
                                    "start": {"dateTime": "2026-10-06T19:00:00Z"}},
                                   {"summary": "Out of Office", "start": {"date": "2026-10-04"}},
                                   {"summary": "Cancelled", "status": "cancelled", "start": {"date": "2026-10-04"}}]}
