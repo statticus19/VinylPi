@@ -6,7 +6,7 @@ It captures and streams audio from a turntable, identifies what is playing, scro
 
 What began as a Raspberry Pi vinyl-streaming project has grown into a modular personal music platform, with components for audio processing, music identification, service automation, dashboards, displays, and companion applications.
 
-**Status:** Offline-reviewed source snapshot, not a turnkey release or installation-tested package. See [`docs/PUBLICATION-DECISION.md`](docs/PUBLICATION-DECISION.md) and [`docs/OFFLINE-VALIDATION-AND-LIMITATIONS.md`](docs/OFFLINE-VALIDATION-AND-LIMITATIONS.md).
+**Status:** Release candidate under clean-install validation. The installer is intended for a fresh Debian-based Raspberry Pi, but this RC has not yet been exercised end-to-end on a clean physical Pi.
 
 ## Platform components
 
@@ -33,7 +33,7 @@ What began as a Raspberry Pi vinyl-streaming project has grown into a modular pe
 
 ## Before using
 
-1. Read [`docs/INSTALLATION_AND_SERVICE_MAP.md`](docs/INSTALLATION_AND_SERVICE_MAP.md), [`docs/FRESH_INSTALL_GAPS.md`](docs/FRESH_INSTALL_GAPS.md), and [`docs/OPTIONAL-EPAPER-ASSETS.md`](docs/OPTIONAL-EPAPER-ASSETS.md).
-2. Inspect public configuration examples and supply your own Last.fm, Google, YouTube, Discord, weather and routing credentials.
-3. Install the appropriate system packages, Python environments and firmware libraries before enabling any service. The bundled `systemd-snapshot/` files describe an existing Pi and must not be installed verbatim.
-4. Run read-only checks: `python3 tools/install_preflight.py` and `python3 tools/prepublish_check.py`. The regression tests are `python3 -m pytest -q tests/` in an isolated environment with testing dependencies installed.
+1. Read [`docs/CLEAN_INSTALL.md`](docs/CLEAN_INSTALL.md), [`docs/RELEASE_CANDIDATE.md`](docs/RELEASE_CANDIDATE.md), and [`docs/OPTIONAL-EPAPER-ASSETS.md`](docs/OPTIONAL-EPAPER-ASSETS.md).
+2. For a clean installation, run `sudo ./install.sh` and answer the guided configuration prompts. Secrets are written outside the repository.
+3. The bundled `systemd-snapshot/` files are historical references only; the installer generates new parameterized units and does not install those snapshots verbatim.
+4. Run `sudo ./install.sh --check-only` before installation and `sudo ./install.sh --validate` afterward. The regression tests remain useful in an isolated development environment.
