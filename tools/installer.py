@@ -154,18 +154,22 @@ def configure():
             raise SystemExit(f"Google OAuth client file not found: {src}")
         shutil.copy2(src, HOME/"pi_epaper/dashboard_oauth_credentials.json")
         os.chmod(HOME/"pi_epaper/dashboard_oauth_credentials.json", 0o600)
+        run(["chown",f"{USER}:{USER}",str(HOME/"pi_epaper/dashboard_oauth_credentials.json")])
     secrets_dir = HOME/"music-bridge/secrets"
     secrets_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(secrets_dir, 0o700)
+    run(["chown","-R",f"{USER}:{USER}",str(secrets_dir)])
     if youtube_client:
         src = Path(youtube_client).expanduser().resolve()
         if not src.is_file():
             raise SystemExit(f"YouTube OAuth client file not found: {src}")
         shutil.copy2(src, secrets_dir/"youtube-client.json")
         os.chmod(secrets_dir/"youtube-client.json", 0o600)
+        run(["chown",f"{USER}:{USER}",str(secrets_dir/"youtube-client.json")])
     if google_redirect:
         pi_config["google"]["token_file"] = "state/dashboard-oauth/token.json"
     write(HOME/"pi_epaper/config.json", json.dumps(pi_config, indent=2)+"\n")
+    run(["chown",f"{USER}:{USER}",str(HOME/"pi_epaper/config.json")])
 
     env = f"""VINYLPI_DASHBOARD_USER={dash_user}
 VINYLPI_DASHBOARD_PASSWORD_SCRYPT={dash_hash}
@@ -201,6 +205,8 @@ VINYLPI_GOOGLE_CALENDAR_REDIRECT_URI={google_redirect}
             parsed_nas = json.loads(nas_config)
             if not isinstance(parsed_nas, list): raise ValueError()
             write(CONFIG/"nas.json", json.dumps(parsed_nas, indent=2)+"\n")
+            os.chmod(CONFIG/"nas.json", 0o640)
+            run(["chown","root:"+USER,str(CONFIG/"nas.json")])
         except (json.JSONDecodeError, ValueError) as exc:
             raise SystemExit("NAS monitoring configuration must be a valid JSON array.") from exc
     write(ENV, env)
@@ -244,6 +250,8 @@ name = VinylPi
   <logging><accesslog>access.log</accesslog><errorlog>error.log</errorlog><loglevel>3</loglevel></logging>
 </icecast>
 """,0o640)
+    if subprocess.run(["id","icecast"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        run(["chown","root:icecast","/etc/icecast2/icecast.xml"])
     return guest, learning, playback
 
 def install_units(guest, learning, playback):
@@ -337,6 +345,7 @@ Type=oneshot
 User={USER}
 WorkingDirectory={HOME/'music-bridge'}
 EnvironmentFile={ENV}
+Environment=VINYLPI_HEALTH_DB=/home/{USER}/.local/share/vinylpi-health/incidents.db
 ExecStart={HOME/'music-bridge'}/.venv/bin/python {HOME/'music-bridge'}/scripts/vinylpi_health_monitor.py 
 """,
         "vinylpi-health-monitor.timer": """[Unit]
