@@ -61,9 +61,12 @@ def test_dashboard_control_routes_require_csrf():
         assert 'get_session(' in code
 
 
-def test_nas_routes_and_modules_absent():
+def test_nas_monitor_is_opt_in_without_public_routes():
     dash = ROOT / 'vinylpi-dashboard/dashboard'
-    assert not list(dash.glob('nas*.py'))
+    import runpy, os
+    from unittest.mock import patch
+    with patch.dict(os.environ, {}, clear=True):
+        assert runpy.run_path(str(dash / "nas_monitor.py"))["_config"]() == []
     assert not list((dash / 'static').glob('nas*.js'))
     assert not list((dash / 'templates').glob('nas*.html'))
     code = MAIN.read_text()
