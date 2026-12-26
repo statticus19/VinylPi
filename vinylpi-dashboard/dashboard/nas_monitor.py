@@ -32,10 +32,18 @@ _LOCK = threading.Lock()
 
 
 def _config():
-    raw = os.getenv("VINYLPI_NAS_DEVICES_JSON", "").strip()
-    if not raw:
-        return []
-    devices = json.loads(raw)
+    config_file = os.getenv("VINYLPI_NAS_DEVICES_FILE", "").strip()
+    if config_file:
+        try:
+            with open(config_file, "r", encoding="utf-8") as stream:
+                devices = json.load(stream)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("NAS configuration file could not be read") from exc
+    else:
+        raw = os.getenv("VINYLPI_NAS_DEVICES_JSON", "").strip()
+        if not raw:
+            return []
+        devices = json.loads(raw)
     if not isinstance(devices, list):
         raise ValueError("VINYLPI_NAS_DEVICES_JSON must be a JSON array")
     return devices
