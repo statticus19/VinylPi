@@ -86,55 +86,155 @@ def update_states(db, observations, now):
             if old['state'] != 'down':
                 db.execute('UPDATE units SET state=?,down_since=?,incident_id=incident_id+1,alert_queued=0 WHERE name=?',
                            ('down', now, unit))
-                LOG.info('%s down; observing for %ss', unit, FAIL_AFTER)
-            elif not old['alert_queued'] and old['down_since'] is not None and now-old['down_since'] >= FAIL_AFTER:
+                LOG.info('%s down; observing for %ss', unit, threshold(unit, now))
+            elif not old['alert_queued'] and old['down_since'] is not None and now-old['down_since'] >= threshold(unit, old['down_since']):
                 db.execute('INSERT OR IGNORE INTO messages(unit,incident_id,kind,created) VALUES(?,?,?,?)',
                            (unit, old['incident_id'], 'failed', now))
                 db.execute('UPDATE units SET alert_queued=1 WHERE name=?', (unit,))
                 LOG.warning('%s sustained outage, failure event queued', unit)
 
 
-async def deliver(db, now, sender=notify):
-    # Head-of-line per unit: failure alert must precede its recovery alert.
-    rows = db.execute('''SELECT m.* FROM messages m
-        WHERE m.delivered IS NULL AND m.next_try <= ?
-          AND NOT EXISTS (SELECT 1 FROM messages earlier
-            WHERE earlier.unit=m.unit AND earlier.id<m.id AND earlier.delivered IS NULL)
-        ORDER BY m.id LIMIT 10''', (now,)).fetchall()
-    for row in rows:
-        unit = row['unit']
-        if row['kind'] == 'failed':
-            title = 'VinylPi service unavailable'
-            body = f'{unit} has remained inactive or failed for at least 3 minutes. Please check VinylPi services.'
-        else:
-            title = 'VinylPi service recovered'
-            body = f'{unit} is active again after a monitored outage.'
-        ok = False
-        err = ''
-        try:
-            ok = bool(await sender('health', title, body, DASHBOARD_URL))
-            if not ok:
-                err = 'Discord sender not configured'
-        except NotificationError as exc:
-            err = str(getattr(exc, 'status', 'Discord notification failed'))[:160]
-        except Exception:
-            # Do not crash the monitor or leak exception content/tokens.
-            err = 'Unexpected Discord notification failure'
-            LOG.exception('Unexpected health alert delivery exception')
-        with db:
-            db.execute('''UPDATE messages SET attempts=attempts+1,
-                delivered=CASE WHEN ? THEN ? ELSE delivered END,
-                next_try=CASE WHEN ? THEN next_try ELSE ? END,
-                last_error=? WHERE id=? AND delivered IS NULL''',
-                (int(ok), now, int(ok), now+RETRY_AFTER, '' if ok else err, row['id']))
-        LOG.info('%s %s: %s', unit, row['kind'], 'delivered' if ok else 'queued for retry')
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from concurrent.futures import ThreadPoolExecutor
+import http.client
 
+EAST = ZoneInfo(os.getenv('VINYLPI_HEALTH_TIMEZONE', 'UTC'))
+DASH = Path(os.getenv('VINYLPI_DASHBOARD_DIR', str(Path(__file__).resolve().parents[2] / 'vinylpi-dashboard')))
+ALWAYS = set(UNITS) | {
+    'alsaloop.service', 'darkice.service', 'icecast2.service',
+    'plex-vinyl-pipe.service', 'plexmediaserver.service', 'threadfin.service',
+    'vinyl-hls.service', 'nginx.service', 'tailscaled.service',
+}
+
+def threshold(unit, started):
+    start = int(os.getenv('VINYLPI_NAS_GRACE_START_HOUR', '0'))
+    end = int(os.getenv('VINYLPI_NAS_GRACE_END_HOUR', '5'))
+    hour = datetime.fromtimestamp(started, EAST).hour
+    return int(os.getenv('VINYLPI_NAS_GRACE_SECONDS', '4500')) if unit.startswith('NAS/') and start <= hour < end else 180
+
+def system():
+    rows = json.loads(subprocess.check_output(
+        ['systemctl','list-units','--all','--type=service','--output=json','--no-pager'],timeout=8))
+    if not rows or not any(x['unit']=='dbus.service' for x in rows):
+        raise ValueError('service inventory missing')
+    states = {'System inventory':True}
+    enabled=subprocess.check_output(['systemctl','list-unit-files','--type=service','--state=enabled','--no-legend','--no-pager','--plain'],text=True,timeout=8)
+    expected=set(ALWAYS)
+    candidates=[line.split()[0] for line in enabled.splitlines() if line.strip() and '@' not in line and line.split()[0] not in ('NetworkManager-dispatcher.service','vinylpi-boot-notify.service')]
+    if candidates:
+        properties=subprocess.check_output(['systemctl','show','--property=Id,Type,TriggeredBy,LoadState','--no-pager',*candidates],text=True,timeout=8)
+        for block in properties.strip().split('\n\n'):
+            props=dict(line.split('=',1) for line in block.splitlines() if '=' in line)
+            if props.get('LoadState')=='loaded' and props.get('Type') in ('simple','forking','notify','notify-reload','exec','idle') and not props.get('TriggeredBy'):
+                expected.add(props['Id'])
+    for x in rows:
+        name = x['unit']
+        if x['load']=='loaded' or x['active']=='failed':
+            states[name] = x['active']!='failed' and x['sub']!='auto-restart' and (
+                name not in expected or x['active'] in ('active','reloading','refreshing'))
+    for name in expected - states.keys():
+        states[name] = False
+    # The LG catalog refresh is a scheduled job. Its failures remain in journald.
+    for ignored in os.getenv('VINYLPI_HEALTH_IGNORE_SERVICES', '').split(','):
+        if ignored.strip(): states.pop(ignored.strip(), None)
+    return states
+
+def nas():
+    raw = subprocess.check_output([str(DASH/'.venv/bin/python'),'-B','-c',
+        'import json; from dashboard.nas_monitor import sample; print(json.dumps(sample(force=True)["devices"]))'],
+        cwd=DASH, timeout=33)
+    return nas_states(json.loads(raw))
+
+def nas_states(devices):
+    result = {'NAS sampling': True}
+    for device in devices:
+        prefix = 'NAS/' + str(device.get('id', 'unknown')) + '/'
+        peer = device.get('tailscale')
+        result[prefix + 'Tailscale'] = peer.get('online') if peer else None
+        for label, ok in device.get('checks', {}).items():
+            result[prefix + str(label)] = bool(ok)
+    return result
+
+def endpoint(port,path):
+    c=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
+    try:
+        c.request('GET',path)
+        return c.getresponse().status==200
+    except (OSError,http.client.HTTPException):
+        return False
+    finally:
+        c.close()
+
+def sample_all():
+    result={}
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        jobs={pool.submit(fn):key for fn,key in [(system,'System inventory'),(nas,'NAS sampling')]}
+        probes={pool.submit(endpoint,port,path):name for port,path,name in [
+            (8780,'/health','Dashboard HTTP'),(5001,'/status','E-paper HTTP'),
+            (32400,'/identity','Local Plex HTTP')]}
+        for job,key in jobs.items():
+            try:
+                result.update(job.result())
+            except Exception as e:
+                LOG.warning('%s unavailable (%s)',key,type(e).__name__)
+                result[key]=False
+        for job,key in probes.items():
+            result[key]=job.result()
+    return result
+
+def describe(rows):
+    groups={}
+    for row in rows:
+        name=row['unit']
+        host,label=name.split('/',1) if name.startswith('NAS/') else ('VinylPi',name.removesuffix('.service'))
+        groups.setdefault(host,[]).append(label)
+    lines=[]
+    for host,labels in groups.items():
+        advice=''
+        if rows[0]['kind']=='failed':
+            if host!='VinylPi':
+                advice=('Check NAS power and Tailscale connectivity first.' if len(labels)>1 or 'Tailscale' in labels
+                    else 'Check the NAS application and its listening port.')
+            elif 'tailscaled' in labels:
+                advice='Check Pi Tailscale connectivity before troubleshooting the NAS.'
+            elif 'icecast2' in labels or 'darkice' in labels:
+                advice='Check Icecast and DarkIce logs before downstream audio services.'
+            elif 'NAS sampling' in labels or 'System inventory' in labels:
+                advice='Check the health monitor journal. Some checks could not run.'
+            else:
+                advice='Check service status and recent logs on VinylPi.'
+        lines.append(host+' — '+', '.join(sorted(labels))[:280]+'\n'+advice)
+    return '\n'.join(lines)[:1200]
+
+async def deliver(db, now, sender=notify):
+    rows=db.execute("""SELECT * FROM messages m WHERE delivered IS NULL AND next_try<=?
+        AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.unit=m.unit AND x.id<m.id AND x.delivered IS NULL)
+        ORDER BY id""",(now,)).fetchall()
+    for kind,title in [('failed','VinylPi services unavailable'),('recovered','VinylPi services recovered')]:
+        batch=[r for r in rows if r['kind']==kind]
+        if not batch:
+            continue
+        try:
+            ok=bool(await asyncio.wait_for(sender('health',title,describe(batch),DASHBOARD_URL),35))
+        except Exception:
+            ok=False
+        with db:
+            db.executemany("""UPDATE messages SET attempts=attempts+1, delivered=?, next_try=?, last_error=?
+                WHERE id=? AND delivered IS NULL""",[(now if ok else None,now+180,'' if ok else 'Discord delivery failed',r['id']) for r in batch])
+        LOG.info('%s group (%d) %s',kind,len(batch),'delivered' if ok else 'queued for retry')
 
 async def run_once(path=DB, sampler=sample_unit, sender=notify, now=None):
     now = time.time() if now is None else now
     db = connect(path)
     try:
-        observations = {unit: sampler(unit) for unit in UNITS}
+        observations = sample_all() if sampler is sample_unit else {unit: sampler(unit) for unit in UNITS}
+        if observations.get('System inventory'):
+            for row in db.execute("SELECT name FROM units WHERE state='down'"):
+                name=row['name']
+                if name.endswith('.service') and name not in observations:
+                    observations[name]=sample_unit(name)
         update_states(db, observations, now)
         await deliver(db, now, sender)
     finally:
@@ -190,7 +290,11 @@ def main():
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s')
     p = argparse.ArgumentParser()
     p.add_argument('--self-test', action='store_true')
+    p.add_argument('--preview',action='store_true')
     args = p.parse_args()
+    if args.preview:
+        print(json.dumps(sample_all(),indent=2,sort_keys=True))
+        return
     if args.self_test:
         asyncio.run(self_test())
     else:
