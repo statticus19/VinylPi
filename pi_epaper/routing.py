@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 LOG = logging.getLogger("routing")
-DEFAULT_ORIGIN = ""  # Set routing.origin_address or origin_coordinates in private config.json.
+DEFAULT_ORIGIN = ""
 
 
 def request_json(url, params=None, headers=None, body=None):
@@ -116,6 +116,8 @@ class DriveTimes:
             return {"drive_minutes": None, "drive_status": "key_missing"}
         origin = self.config.get("origin_address", DEFAULT_ORIGIN) or ""
         origin_override = self.config.get("origin_coordinates")
+        if origin_override is None and not str(origin or "").strip():
+            return {"drive_minutes": None, "drive_status": "origin_missing"}
         if not origin.strip() and origin_override is None:
             return {"drive_minutes": None, "drive_status": "origin_missing"}
         key = self.cache_key("route:", [origin, origin_override, address,
