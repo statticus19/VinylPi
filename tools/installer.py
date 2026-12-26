@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import argparse
+from xml.sax.saxutils import escape
 import getpass
 import hashlib
 import json
@@ -39,6 +40,8 @@ def yes(prompt, default=True):
 
 def write(path: Path, text: str, mode=0o600):
     path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(mode=mode, exist_ok=True)
+    os.chmod(path, mode)
     path.write_text(text)
     os.chmod(path, mode)
 
@@ -68,9 +71,9 @@ def install_source():
     for name in ("pi_epaper","music-bridge","vinylpi-dashboard","vinyl_orchestrator","vinylpi-guest"):
         dst = HOME / name
         if dst.exists():
-            shutil.rmtree(dst)
+            raise SystemExit(f"Refusing to replace {dst}")
         shutil.copytree(target / name, dst)
-        run(["chown","-R",f"{USER}:{USER}",str(dst))
+        run(["chown","-R",f"{USER}:{USER}",str(dst)])
 
 def venv(path: Path, requirements: Path):
     run(["runuser","-u",USER,"--","python3","-m","venv",str(path)])
@@ -108,7 +111,9 @@ def configure():
     source_pw = secret("Icecast source password")
     relay_pw = secret("Icecast relay password")
     admin_pw = secret("Icecast admin password")
-    mount = ask("Icecast mount", "vinyl")
+    if not all((source_pw, relay_pw, admin_pw)):
+        raise SystemExit("All three Icecast passwords are required.")
+    mount = "vinyl"
     capture = capture_device()
     playback = playback_device()
 
@@ -119,7 +124,7 @@ def configure():
 
     route_enabled = yes("Enable drive-time estimates", True)
     route_key = secret("Routing API key") if route_enabled else ""
-    route_origin = ask("Routing origin address") if route_enabled else ""
+    route_origin = secret("Routing origin address") if route_enabled else ""
 
     discord_enabled = yes("Enable private Discord notifications", False)
     discord_token = secret("Discord bot token") if discord_enabled else ""
@@ -172,13 +177,15 @@ def configure():
     write(HOME/"pi_epaper/config.json", json.dumps(pi_config, indent=2)+"\n")
     run(["chown",f"{USER}:{USER}",str(HOME/"pi_epaper/config.json")])
 
+    bridge_token = secrets.token_urlsafe(32)
     env = f"""VINYLPI_DASHBOARD_USER={dash_user}
 VINYLPI_DASHBOARD_PASSWORD_SCRYPT={dash_hash}
 VINYLPI_DASHBOARD_SESSION_SECRET={dash_session}
 VINYLPI_DASHBOARD_COOKIE_SECURE=true
 VINYLPI_STREAM_URL=http://127.0.0.1:8000/{mount}
 VINYLPI_STREAM_LAN_URL=http://127.0.0.1:8000/{mount}
-VINYLPI_MUSIC_BRIDGE_TOKEN={secrets.token_urlsafe(32)}
+VINYLPI_MUSIC_BRIDGE_TOKEN={bridge_token}
+MUSIC_BRIDGE_TOKEN={bridge_token}
 LASTFM_API_KEY={lkey}
 LASTFM_API_SECRET={lsecret}
 LASTFM_USERNAME={luser}
@@ -238,14 +245,14 @@ name = VinylPi
 """)
     write(Path("/etc/icecast2/icecast.xml"), f"""<?xml version="1.0" encoding="UTF-8"?>
 <icecast>
-  <location>{weather_label}</location>
+  <location>VinylPi</location>
   <admin>admin@localhost</admin>
   <limits><clients>25</clients><sources>2</sources><queue-size>524288</queue-size><client-timeout>30</client-timeout><header-timeout>15</header-timeout><source-timeout>10</source-timeout><burst-size>65535</burst-size></limits>
   <authentication>
-    <source-password>{source_pw}</source-password>
-    <relay-password>{relay_pw}</relay-password>
+    <source-password>{escape(source_pw)}</source-password>
+    <relay-password>{escape(relay_pw)}</relay-password>
     <admin-user>admin</admin-user>
-    <admin-password>{admin_pw}</admin-password>
+    <admin-password>{escape(admin_pw)}</admin-password>
   </authentication>
   <hostname>127.0.0.1</hostname>
   <listen-socket><bind-address>127.0.0.1</bind-address><port>8000</port></listen-socket>
@@ -259,6 +266,7 @@ name = VinylPi
     return guest, learning, playback
 
 def install_units(guest, learning, playback):
+    run(["install", "-d", "-m", "0700", "-o", USER, "-g", USER, str(HOME/"pi_epaper/state")])
     units = {
         "darkice.service": f"""[Unit]
 Description=VinylPi DarkIce
@@ -329,6 +337,9 @@ Wants=network-online.target
 [Service]
 User={USER}
 WorkingDirectory={HOME/'vinylpi-dashboard'}
+StateDirectory=vinylpi-dashboard
+StateDirectoryMode=0700
+ReadWritePaths={HOME}/pi_epaper/state {HOME}/pi_epaper/config.json
 EnvironmentFile={ENV}
 ExecStart={HOME/'vinylpi-dashboard'}/.venv/bin/uvicorn dashboard.main:app --host 127.0.0.1 --port 8780
 Restart=on-failure
@@ -349,6 +360,7 @@ Type=oneshot
 User={USER}
 WorkingDirectory={HOME/'music-bridge'}
 EnvironmentFile={ENV}
+Environment=PYTHONPATH={HOME/'music-bridge'}
 Environment=VINYLPI_HEALTH_DB=/home/{USER}/.local/share/vinylpi-health/incidents.db
 ExecStart={HOME/'music-bridge'}/.venv/bin/python {HOME/'music-bridge'}/scripts/vinylpi_health_monitor.py 
 """,
@@ -409,21 +421,19 @@ RestartSec=3
 WantedBy=multi-user.target
 """
     unit_dir = Path("/etc/systemd/system")
-    control = (HOME/"VinylPi"/"support"/"vinylpi-control.service").read_text()
     libexec = Path("/usr/local/libexec")
     libexec.mkdir(parents=True, exist_ok=True)
-    server_src = HOME/"VinylPi"/"support"/"vinylpi-control-server.py"
-    server_dst = libexec/"vinylpi-control-server"
-    shutil.copy2(server_src, server_dst)
-    os.chmod(server_dst, 0o755)
-    control = control.replace("__VINYLPI_PYTHON__", "/usr/bin/python3").replace("__VINYLPI_ROOT__", str(HOME/"VinylPi")).replace("__VINYLPI_USER__", USER)
-    control = control.replace(str(HOME/"VinylPi"/"support"/"vinylpi-control-server.py"), str(server_dst))
-    units["vinylpi-control.service"] = control
+    run(["install", "-o", "root", "-g", "root", "-m", "0755",
+         str(ROOT/"support/vinylpi-control-server"), str(libexec/"vinylpi-control-server")])
+    for suffix in ("socket", "service"):
+        name = "vinylpi-control." + suffix
+        units[name] = (ROOT/"support"/name).read_text()
     for name, content in units.items():
         write(unit_dir/name, content, 0o644)
     run(["systemctl","daemon-reload"])
+    run(["systemctl","restart","icecast2.service"])
     for name in ("icecast2.service","darkice.service","music-bridge.service","pi-epaper.service",
-                 "vinyl-orchestrator.service","vinylpi-dashboard.service","vinylpi-health-monitor.timer","vinylpi-control.service"):
+                 "vinyl-orchestrator.service","vinylpi-dashboard.service","vinylpi-health-monitor.timer","vinylpi-control.socket"):
         run(["systemctl","enable","--now",name])
     if guest:
         run(["systemctl","enable","--now","vinylpi-guest-player.service"])
@@ -448,7 +458,7 @@ def validate():
         (["systemctl","is-active","pi-epaper.service"],"E-paper"),
         (["systemctl","is-active","vinyl-orchestrator.service"],"Recognition"),
         (["systemctl","is-active","vinylpi-dashboard.service"],"Dashboard"),
-        (["systemctl","is-active","vinylpi-control.service"],"Dashboard control helper"),
+        (["systemctl","is-active","vinylpi-control.socket"],"Dashboard control helper"),
         (["curl","-fsS","http://127.0.0.1:8765/health"],"Music Bridge health"),
         (["curl","-fsS","http://127.0.0.1:8780/health"],"Dashboard health"),
     ]
@@ -476,6 +486,16 @@ def main():
         return 0
     if args.validate:
         return validate()
+
+    for path in (CONFIG, HOME/"VinylPi", HOME/"pi_epaper", HOME/"music-bridge",
+                 HOME/"vinylpi-dashboard", HOME/"vinyl_orchestrator", HOME/"vinylpi-guest",
+                 Path("/etc/darkice.cfg"), Path("/etc/icecast2/icecast.xml"),
+                 Path("/usr/local/libexec/vinylpi-control-server")):
+        if path.exists() or path.is_symlink():
+            raise SystemExit(f"Fresh installations only. Refusing to replace {path}")
+    for pattern in ("vinyl*", "music-bridge.*", "pi-epaper.*", "darkice.service", "alsaloop.service"):
+        if any(Path("/etc/systemd/system").glob(pattern)):
+            raise SystemExit(f"Existing service matches {pattern}. Installation stopped.")
     skip_apt = os.getenv("VINYLPI_SKIP_APT") == "1"
     if not skip_apt:
         install_packages()
@@ -488,7 +508,7 @@ def main():
     print("Dashboard: http://127.0.0.1:8780")
     print("Music Bridge: http://127.0.0.1:8765")
     print("Config: /etc/vinylpi/vinylpi.env")
-    print("Validate with: sudo ./install.sh --validate")
+    print("Validate with: sudo bash install.sh --validate")
     return 0
 
 if __name__ == "__main__":

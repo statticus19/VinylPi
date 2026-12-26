@@ -23,3 +23,11 @@ __pycache__/
 node_modules/
 *.py[cod]
 .DS_Store
+
+# Local display settings, route backups, and OAuth state
+/pi_epaper/config.json
+/pi_epaper/config.*.json
+!/pi_epaper/config.example.json
+/pi_epaper/*credentials*.json
+/pi_epaper/*token*.json
+/music-bridge/secrets/

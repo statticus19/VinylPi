@@ -211,6 +211,7 @@ class ProviderTests(unittest.TestCase):
     def test_daily_snow_indicator_even_when_current_conditions_are_clear(self):
         from dashboard import snowflake_icon, drop_icon
         cfg = json.loads((ROOT / "config.example.json").read_text())
+        cfg["weather"].update(latitude=40, longitude=-74)
         provider = Providers(cfg)
         payload = {"current": {"temperature_2m": 29, "apparent_temperature": 23,
                                "weather_code": 0, "is_day": 1, "uv_index": 1.2},
@@ -232,6 +233,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_calendar_merge_all_day_timezones_and_refresh_timeout(self):
         cfg = json.loads((ROOT / "config.example.json").read_text())
+        cfg["timezone"] = "America/New_York"
         cfg["google"]["calendars"] = [{"id": "primary", "label": "Personal"},
                                       {"id": "shared", "label": "Shared"}]
         p = Providers(cfg)
