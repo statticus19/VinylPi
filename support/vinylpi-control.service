@@ -1,0 +1,22 @@
+[Unit]
+Description=VinylPi restricted control helper
+After=local-fs.target
+Before=vinylpi-dashboard.service
+
+[Service]
+Type=simple
+ExecStart=__VINYLPI_PYTHON__ __VINYLPI_ROOT__/support/vinylpi-control-server.py
+Restart=on-failure
+RestartSec=2
+User=root
+Group=__VINYLPI_USER__
+RuntimeDirectory=vinylpi-control
+RuntimeDirectoryMode=0770
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/run/vinylpi-control
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
