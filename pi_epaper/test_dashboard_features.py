@@ -116,7 +116,7 @@ class RoutingTests(unittest.TestCase):
             with patch("routing.request_json", return_value={"features": features}):
                 with self.assertRaises(ValueError):
                     router.geocode(router.config["origin_address"])
-                features[0]["properties"].update(housenumber="456", postalcode="10002")
+                features[0]["properties"].update(housenumber="456", postalcode="45202")
                 with self.assertRaises(ValueError):
                     router.geocode(router.config["origin_address"])
                 features[0]["properties"]["postalcode"] = "10001"
