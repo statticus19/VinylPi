@@ -83,6 +83,8 @@ class RotationTests(unittest.TestCase):
 
     def test_rotation_visits_every_eligible_card_and_keeps_pokemon_stable(self):
         rotation = self.rotation()
+        rotation.names = {"1": "First", "2": "Second"}
+        rotation.pokemon_ids = [1, 2]
         epoch = NOW.timestamp()
         rotation.cache = {"uk": {"games": [game(NOW+timedelta(days=1))], "fetched": epoch},
                           "stats": {"day": NOW.date().isoformat(), "fetched": epoch,

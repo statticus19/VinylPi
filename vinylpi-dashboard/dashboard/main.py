@@ -365,7 +365,7 @@ def physical_epaper_state():
 
 @app.get('/', response_class=HTMLResponse)
 def home(request: Request):
-    ctx = context(request, units=all_services(), metrics=host_metrics(), tailscale=tailscale_status(), privacy=privacy.state(), pause_message=request.query_params.get('pause_message', '')[:160], system_message=request.query_params.get('system_message', '')[:160])
+    ctx = context(request, units=all_services(), physical_epaper=physical_epaper_state(), metrics=host_metrics(), tailscale=tailscale_status(), privacy=privacy.state(), pause_message=request.query_params.get('pause_message', '')[:160], system_message=request.query_params.get('system_message', '')[:160])
     if ctx is None:
         return RedirectResponse('/login', 303)
     return page(request, 'home.html', **ctx)
