@@ -652,3 +652,7 @@ app.include_router(notifications_router)
 from .stream_page import router as stream_router
 app.include_router(stream_router)
 
+# Optional LG Developer Mode session helper. Disabled unless explicitly configured.
+from .lg_session import register as register_lg_session
+register_lg_session(app, get_session)
+
