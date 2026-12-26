@@ -90,9 +90,7 @@ Edit `config.json`:
   no Last.fm password or API secret. Alternatively use the `LASTFM_API_KEY`
   environment variable. No real credentials are included in this download.
 * Set your actual `timezone` (currently `America/New_York`).
-* Weather is configured for ZIP 41011 (Covington, Kentucky), using approximate
-  ZIP-centroid coordinates 39.06802, -84.53065 and Fahrenheit. You can adjust
-  these coordinates to a more specific location if desired.
+* Set a local weather label, coordinates, and temperature unit in private config.json.
 * Replace each Google calendar ID placeholder with a real ID; add or remove
   entries as needed. Each calendar may have a short display label.
 
@@ -100,9 +98,9 @@ Your configured weather block:
 
 ```json
 "weather": {
-  "label": "Covington, KY 41011",
-  "latitude": 39.06802,
-  "longitude": -84.53065,
+  "label": "Example City, NY 10001",
+  "latitude": 40.7500,
+  "longitude": -73.9970,
   "temperature_unit": "fahrenheit"
 }
 ```
@@ -251,4 +249,3 @@ API references:
 * https://www.last.fm/api/show/user.getRecentTracks
 * https://developers.google.com/workspace/calendar/api/v3/reference/events/list
 * https://open-meteo.com/en/docs
-* ZIP 41011 coordinates: https://simplemaps.com/us-zips/41011/

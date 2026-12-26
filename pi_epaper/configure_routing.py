@@ -13,6 +13,10 @@ defaults = {"enabled": True, "api_key": "", "origin_address": DEFAULT_ORIGIN,
             "cache_file": "state/routes.json", "address_overrides": {}}
 for name, value in defaults.items():
     routing.setdefault(name, value)
+if not routing.get("origin_address") and routing.get("origin_coordinates") is None:
+    routing["origin_address"] = getpass.getpass("Routing origin address (hidden): ").strip()
+    if not routing["origin_address"]:
+        raise SystemExit("An origin is required.")
 routing["enabled"] = True
 key = getpass.getpass("OpenRouteService API key (hidden; Enter keeps the existing key): ").strip()
 if key:
@@ -20,5 +24,5 @@ if key:
 atomic_write(ROOT / "config.before-routing.json", path.read_bytes(), private=True)
 atomic_write(path, (json.dumps(config, indent=2) + "\n").encode(), private=True)
 print("Routing configured. Existing Last.fm, Google calendars, port, and timezone preserved.")
-print("Origin:", routing["origin_address"])
+print("Routing origin stored privately.")
 print("Restart the display service to apply.")

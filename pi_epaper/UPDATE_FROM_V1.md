@@ -106,7 +106,7 @@ Or, for systemd:
 sudo systemctl start pi-epaper.service
 ```
 
-The origin is configured as **202 McCrae Ln, Covington, KY 41011**. No origin
+Set routing.origin_address or routing.origin_coordinates in private config.json. No origin
 address is shown on the screen. When a displayed event includes an explicit
 physical street address, the service geocodes the home and event address and
 requests a driving route. Results may take a minute to populate initially.
@@ -137,7 +137,7 @@ the event or configure an exact coordinate override in `config.json`:
 
 ```json
 "address_overrides": {
-  "EXACT_ADDRESS_TEXT": [-84.5000, 39.1000]
+  "EXACT_ADDRESS_TEXT": [-73.9970, 40.7500]
 }
 ```
 
