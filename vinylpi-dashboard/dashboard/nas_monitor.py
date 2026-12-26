@@ -34,6 +34,8 @@ _LOCK = threading.Lock()
 def _config():
     config_file = os.getenv("VINYLPI_NAS_DEVICES_FILE", "").strip()
     if config_file:
+        if not os.path.exists(config_file):
+            return []
         try:
             with open(config_file, "r", encoding="utf-8") as stream:
                 devices = json.load(stream)
