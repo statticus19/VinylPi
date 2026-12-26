@@ -73,9 +73,9 @@ def install_source():
         run(["chown","-R",f"{USER}:{USER}",str(dst))
 
 def venv(path: Path, requirements: Path):
-    run(["sudo","-u",USER,"python3","-m","venv",str(path)])
-    run(["sudo","-u",USER,str(path/"bin/pip"),"install","--upgrade","pip","wheel"])
-    run(["sudo","-u",USER,str(path/"bin/pip"),"install","-r",str(requirements)])
+    run(["runuser","-u",USER,"--","python3","-m","venv",str(path)])
+    run(["runuser","-u",USER,"--",str(path/"bin/pip"),"install","--upgrade","pip","wheel"])
+    run(["runuser","-u",USER,"--",str(path/"bin/pip"),"install","-r",str(requirements)])
 
 def capture_device():
     print("\nDetected ALSA capture devices:")
@@ -154,6 +154,15 @@ def configure():
             raise SystemExit(f"Google OAuth client file not found: {src}")
         shutil.copy2(src, HOME/"pi_epaper/dashboard_oauth_credentials.json")
         os.chmod(HOME/"pi_epaper/dashboard_oauth_credentials.json", 0o600)
+    secrets_dir = HOME/"music-bridge/secrets"
+    secrets_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(secrets_dir, 0o700)
+    if youtube_client:
+        src = Path(youtube_client).expanduser().resolve()
+        if not src.is_file():
+            raise SystemExit(f"YouTube OAuth client file not found: {src}")
+        shutil.copy2(src, secrets_dir/"youtube-client.json")
+        os.chmod(secrets_dir/"youtube-client.json", 0o600)
     if google_redirect:
         pi_config["google"]["token_file"] = "state/dashboard-oauth/token.json"
     write(HOME/"pi_epaper/config.json", json.dumps(pi_config, indent=2)+"\n")
@@ -179,13 +188,21 @@ VINYLPI_DASHBOARD_PUBLIC_URL={public_url}
 MUSIC_BRIDGE_DISCORD_BOT_TOKEN={discord_token}
 MUSIC_BRIDGE_DISCORD_USER_ID={discord_user}
 ORS_API_KEY={route_key}
-VINYLPI_NAS_DEVICES_JSON={nas}
+VINYLPI_NAS_DEVICES_FILE=/etc/vinylpi/nas.json
 VINYLPI_HEALTH_TIMEZONE={tz}
 VINYLPI_YOUTUBE_ENABLED={'true' if youtube else 'false'}
 VINYLPI_CALENDAR_ENABLED={'true' if calendars else 'false'}
 VINYLPI_GOOGLE_CALENDAR_REDIRECT_URI={google_redirect}
 """
     CONFIG.mkdir(parents=True, exist_ok=True)
+    nas_config = nas.strip()
+    if nas_config:
+        try:
+            parsed_nas = json.loads(nas_config)
+            if not isinstance(parsed_nas, list): raise ValueError()
+            write(CONFIG/"nas.json", json.dumps(parsed_nas, indent=2)+"\n")
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise SystemExit("NAS monitoring configuration must be a valid JSON array.") from exc
     write(ENV, env)
     write(Path("/etc/darkice.cfg"), f"""[general]
 duration = 0
@@ -317,7 +334,7 @@ Description=VinylPi Health Monitor
 After=music-bridge.service
 [Service]
 Type=oneshot
-User=root
+User={USER}
 WorkingDirectory={HOME/'music-bridge'}
 EnvironmentFile={ENV}
 ExecStart={HOME/'music-bridge'}/.venv/bin/python {HOME/'music-bridge'}/scripts/vinylpi_health_monitor.py 
