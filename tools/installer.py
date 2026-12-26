@@ -130,8 +130,10 @@ def configure():
     learning = yes("Enable the optional learning service", False)
     calendars = yes("Configure Google Calendar now", False)
     if calendars:
-        print("Google Calendar OAuth is completed after installation; the wizard only records the intended token path.")
+        print("Google Calendar OAuth is completed from the Dashboard after installation.")
     youtube = yes("Use YouTube playlist features", False)
+    google_redirect = ask("Google Calendar HTTPS OAuth redirect URI (blank to configure later)", "")
+    google_client = ask("Google Calendar OAuth client JSON path (blank to configure later)", "")
     nas = ask("NAS monitoring JSON array (blank to configure later)", "")
 
     pi_config = {
@@ -146,6 +148,14 @@ def configure():
                    "origin_coordinates":None,"cache_seconds":86400,
                    "cache_file":"state/routes.json","address_overrides":{}}
     }
+    if google_client:
+        src = Path(google_client).expanduser().resolve()
+        if not src.is_file():
+            raise SystemExit(f"Google OAuth client file not found: {src}")
+        shutil.copy2(src, HOME/"pi_epaper/dashboard_oauth_credentials.json")
+        os.chmod(HOME/"pi_epaper/dashboard_oauth_credentials.json", 0o600)
+    if google_redirect:
+        pi_config["google"]["token_file"] = "state/dashboard-oauth/token.json"
     write(HOME/"pi_epaper/config.json", json.dumps(pi_config, indent=2)+"\n")
 
     env = f"""VINYLPI_DASHBOARD_USER={dash_user}
@@ -154,7 +164,7 @@ VINYLPI_DASHBOARD_SESSION_SECRET={dash_session}
 VINYLPI_DASHBOARD_COOKIE_SECURE=true
 VINYLPI_STREAM_URL=http://127.0.0.1:8000/{mount}
 VINYLPI_STREAM_LAN_URL=http://127.0.0.1:8000/{mount}
-MUSIC_BRIDGE_TOKEN={secrets.token_urlsafe(32)}
+VINYLPI_MUSIC_BRIDGE_TOKEN={secrets.token_urlsafe(32)}
 LASTFM_API_KEY={lkey}
 LASTFM_API_SECRET={lsecret}
 LASTFM_USERNAME={luser}
@@ -173,6 +183,7 @@ VINYLPI_NAS_DEVICES_JSON={nas}
 VINYLPI_HEALTH_TIMEZONE={tz}
 VINYLPI_YOUTUBE_ENABLED={'true' if youtube else 'false'}
 VINYLPI_CALENDAR_ENABLED={'true' if calendars else 'false'}
+VINYLPI_GOOGLE_CALENDAR_REDIRECT_URI={google_redirect}
 """
     CONFIG.mkdir(parents=True, exist_ok=True)
     write(ENV, env)
@@ -309,7 +320,7 @@ Type=oneshot
 User=root
 WorkingDirectory={HOME/'music-bridge'}
 EnvironmentFile={ENV}
-ExecStart={HOME/'music-bridge'}/.venv/bin/python {HOME/'music-bridge'}/scripts/vinylpi_health_monitor.py --once
+ExecStart={HOME/'music-bridge'}/.venv/bin/python {HOME/'music-bridge'}/scripts/vinylpi_health_monitor.py 
 """,
         "vinylpi-health-monitor.timer": """[Unit]
 Description=VinylPi Health Monitor Timer
@@ -339,6 +350,22 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 """
+    if learning:
+        units["vinyl-learning.service"] = f"""[Unit]
+Description=VinylPi Learning Service
+After=network-online.target
+Wants=network-online.target
+[Service]
+User={USER}
+WorkingDirectory={HOME/"pi_epaper"}
+EnvironmentFile={ENV}
+ExecStart={HOME/"pi_epaper"}/.venv-learning/bin/python {HOME/"pi_epaper"}/learning_service.py
+Restart=on-failure
+RestartSec=10
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+"""
     if playback:
         units["alsaloop.service"] = f"""[Unit]
 Description=VinylPi ALSA Passthrough
@@ -352,20 +379,27 @@ RestartSec=3
 WantedBy=multi-user.target
 """
     unit_dir = Path("/etc/systemd/system")
+    control = (HOME/"VinylPi"/"support"/"vinylpi-control.service").read_text()
+    control = control.replace("__VINYLPI_PYTHON__", "/usr/bin/python3").replace("__VINYLPI_ROOT__", str(HOME/"VinylPi")).replace("__VINYLPI_USER__", USER)
+    units["vinylpi-control.service"] = control
     for name, content in units.items():
         write(unit_dir/name, content, 0o644)
     run(["systemctl","daemon-reload"])
     for name in ("icecast2.service","darkice.service","music-bridge.service","pi-epaper.service",
-                 "vinyl-orchestrator.service","vinylpi-dashboard.service","vinylpi-health-monitor.timer"):
+                 "vinyl-orchestrator.service","vinylpi-dashboard.service","vinylpi-health-monitor.timer","vinylpi-control.service"):
         run(["systemctl","enable","--now",name])
     if guest:
         run(["systemctl","enable","--now","vinylpi-guest-player.service"])
+    if learning:
+        run(["systemctl","enable","--now","vinyl-learning.service"])
     if playback:
         run(["systemctl","enable","--now","alsaloop.service"])
 
-def install_envs():
+def install_envs(learning):
     venv(HOME/"pi_epaper/.venv", HOME/"pi_epaper/requirements.txt")
     venv(HOME/"pi_epaper/.venv-orchestrator", HOME/"pi_epaper/requirements-orchestrator.txt")
+    if learning:
+        venv(HOME/"pi_epaper/.venv-learning", HOME/"pi_epaper/requirements-learning.txt")
     venv(HOME/"music-bridge/.venv", HOME/"music-bridge/requirements.txt")
     venv(HOME/"vinylpi-dashboard/.venv", HOME/"vinylpi-dashboard/requirements.txt")
 
@@ -377,6 +411,7 @@ def validate():
         (["systemctl","is-active","pi-epaper.service"],"E-paper"),
         (["systemctl","is-active","vinyl-orchestrator.service"],"Recognition"),
         (["systemctl","is-active","vinylpi-dashboard.service"],"Dashboard"),
+        (["systemctl","is-active","vinylpi-control.service"],"Dashboard control helper"),
         (["curl","-fsS","http://127.0.0.1:8765/health"],"Music Bridge health"),
         (["curl","-fsS","http://127.0.0.1:8780/health"],"Dashboard health"),
     ]
@@ -410,7 +445,7 @@ def main():
     ensure_user()
     install_source()
     guest, learning, playback = configure()
-    install_envs()
+    install_envs(learning)
     install_units(guest, learning, playback)
     print("\nVinylPi clean installation complete.")
     print("Dashboard: http://127.0.0.1:8780")
