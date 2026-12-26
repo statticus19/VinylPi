@@ -33,8 +33,10 @@ def stamp(s):
 def launch():
     if PROJECT is None:
         return False
-    device=os.getenv('VINYLPI_LG_DEVICE','lg-monitor')
-    app_id=os.getenv('VINYLPI_LG_APP_ID','com.palmdts.devmode')
+    device=os.getenv('VINYLPI_LG_DEVICE','').strip()
+    app_id=os.getenv('VINYLPI_LG_APP_ID','').strip()
+    if not device or not app_id:
+        return False
     try:
         return subprocess.run([str(PROJECT/'node_modules/.bin/ares-launch'),app_id,'-p','extend=true','-d',device],cwd=PROJECT,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=25).returncode==0
     except (OSError,subprocess.TimeoutExpired):
