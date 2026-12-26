@@ -20,7 +20,7 @@ ENV = CONFIG / "vinylpi.env"
 PACKAGES = [
     "python3","python3-venv","python3-pip","python3-dev","build-essential",
     "git","curl","ca-certificates","ffmpeg","alsa-utils","libasound2-dev",
-    "darkice","icecast2","nginx"
+    "darkice","icecast2","fonts-dejavu-core"
 ]
 
 def run(cmd, **kw):
@@ -128,12 +128,13 @@ def configure():
 
     guest = yes("Enable the separate guest listening page", True)
     learning = yes("Enable the optional learning service", False)
-    calendars = yes("Configure Google Calendar now", False)
-    if calendars:
-        print("Google Calendar OAuth is completed from the Dashboard after installation.")
-    youtube = yes("Use YouTube playlist features", False)
-    google_redirect = ask("Google Calendar HTTPS OAuth redirect URI (blank to configure later)", "")
-    google_client = ask("Google Calendar OAuth client JSON path (blank to configure later)", "")
+    calendars = yes("Enable Google Calendar on the display", False)
+    google_redirect = ask("Google Calendar HTTPS OAuth redirect URI", "") if calendars else ""
+    google_client = ask("Google Calendar OAuth client JSON path", "") if calendars else ""
+    if calendars and (not google_redirect or not google_client):
+        raise SystemExit("Calendar was enabled, but its OAuth redirect URI and client JSON path were not provided.")
+    youtube = yes("Enable YouTube playlist features", False)
+    youtube_client = ask("YouTube Desktop OAuth client JSON path (blank to authorize later)", "") if youtube else ""
     nas = ask("NAS monitoring JSON array (blank to configure later)", "")
 
     pi_config = {
@@ -210,6 +211,9 @@ VINYLPI_GOOGLE_CALENDAR_REDIRECT_URI={google_redirect}
         except (json.JSONDecodeError, ValueError) as exc:
             raise SystemExit("NAS monitoring configuration must be a valid JSON array.") from exc
     write(ENV, env)
+    if youtube_client:
+        print("YouTube OAuth client saved to /home/vinyl/music-bridge/secrets/youtube-client.json")
+        print("Authorize later with: /home/vinyl/music-bridge/.venv/bin/python /home/vinyl/music-bridge/scripts/youtube_authorize.py --client /home/vinyl/music-bridge/secrets/youtube-client.json --token /home/vinyl/music-bridge/secrets/youtube-token.json")
     write(Path("/etc/darkice.cfg"), f"""[general]
 duration = 0
 bufferSecs = 5
@@ -406,7 +410,14 @@ WantedBy=multi-user.target
 """
     unit_dir = Path("/etc/systemd/system")
     control = (HOME/"VinylPi"/"support"/"vinylpi-control.service").read_text()
+    libexec = Path("/usr/local/libexec")
+    libexec.mkdir(parents=True, exist_ok=True)
+    server_src = HOME/"VinylPi"/"support"/"vinylpi-control-server.py"
+    server_dst = libexec/"vinylpi-control-server"
+    shutil.copy2(server_src, server_dst)
+    os.chmod(server_dst, 0o755)
     control = control.replace("__VINYLPI_PYTHON__", "/usr/bin/python3").replace("__VINYLPI_ROOT__", str(HOME/"VinylPi")).replace("__VINYLPI_USER__", USER)
+    control = control.replace(str(HOME/"VinylPi"/"support"/"vinylpi-control-server.py"), str(server_dst))
     units["vinylpi-control.service"] = control
     for name, content in units.items():
         write(unit_dir/name, content, 0o644)
